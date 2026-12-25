@@ -1,0 +1,48 @@
+name: mirror-releases
+
+on:
+  push:
+    paths:
+      - .github/workflows/mirror-releases.yml
+
+permissions:
+  contents: write
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Mirror all releases from liuliuya2333/LiLite
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SOURCE: liuliuya2333/LiLite
+          TARGET: ${{ github.repository }}
+        run: |
+          set -u
+          export GH_PAGER=cat
+          gh release list -R "$SOURCE" --limit 300 --json tagName -q '.[].tagName' | sort -V > /tmp/tags.txt
+          echo "source releases: $(wc -l < /tmp/tags.txt)"
+          while IFS= read -r tag; do
+            [ -z "$tag" ] && continue
+            if gh release view "$tag" -R "$TARGET" >/dev/null 2>&1; then
+              echo "skip $tag (already mirrored)"
+              continue
+            fi
+            rm -rf /tmp/assets && mkdir -p /tmp/assets
+            echo "== mirroring $tag"
+            gh release download "$tag" -R "$SOURCE" -D /tmp/assets 2>&1 | tail -2 || true
+            gh release view "$tag" -R "$SOURCE" --json name -q '.name' > /tmp/title.txt 2>/dev/null || echo "$tag" > /tmp/title.txt
+            gh release view "$tag" -R "$SOURCE" --json body -q '.body' > /tmp/notes.md 2>/dev/null || echo "" > /tmp/notes.md
+            pre=$(gh release view "$tag" -R "$SOURCE" --json isPrerelease -q '.isPrerelease' 2>/dev/null || echo false)
+            flag=""
+            if [ "$pre" = "true" ]; then flag="--prerelease"; fi
+            ls /tmp/assets > /tmp/assets.txt
+            if [ -s /tmp/assets.txt ]; then
+              gh release create "$tag" -R "$TARGET" --title "$(cat /tmp/title.txt)" --notes-file /tmp/notes.md $flag /tmp/assets/* || echo "FAILED $tag"
+            else
+              gh release create "$tag" -R "$TARGET" --title "$(cat /tmp/title.txt)" --notes-file /tmp/notes.md $flag || echo "FAILED $tag"
+            fi
+            rm -rf /tmp/assets
+          done < /tmp/tags.txt
+          echo "MIRROR DONE"
